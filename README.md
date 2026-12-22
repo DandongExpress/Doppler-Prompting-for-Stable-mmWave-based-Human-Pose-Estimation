@@ -2,7 +2,7 @@
 
 **ICML 2026** | [Paper](https://arxiv.org/abs/2605.13233)
 
-Shuntian Zheng, Jiaqi Li, Xiaoman Lu, Shuai He, Yu Guan
+[Shuntian Zheng](https://zhengshuntian.github.io/), Jiaqi Li, Xiaoman Lu, Shuai He, Yu Guan
 
 *Department of Computer Science, University of Warwick* &nbsp;·&nbsp; *Beijing University of Posts and Telecommunications*
 
