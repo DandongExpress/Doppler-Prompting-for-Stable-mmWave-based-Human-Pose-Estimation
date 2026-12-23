@@ -42,7 +42,7 @@ A **multi-frame extension** (PULSE-KF) replaces single-frame Doppler tokens with
 
 ---
 
-## Results
+## Results in the paper
 
 ### Single-person evaluation
 
@@ -76,130 +76,106 @@ SF = single-frame input; MF = multi-frame input (K=9). All numbers in mm or mm/f
 
 ### Requirements
 
-```
-Python >= 3.8
-PyTorch >= 1.13
-CUDA 12.1 (tested)
-numpy, scipy, einops
-```
-
-Install dependencies:
+- Python >= 3.9, PyTorch >= 2.4 (tested with Python 3.11 and PyTorch 2.14)
+- An NVIDIA GPU with about 6 GB of memory for training; testing also runs on the CPU, slowly
+- 32 GB of RAM, or the prepared data on an SSD
+- Disk space for mmRadPose: 71 GB for the download, 71 GB unpacked, 22 GB for the prepared data
 
 ```bash
+git clone https://github.com/DandongExpress/Doppler-Prompting-for-Stable-mmWave-based-Human-Pose-Estimation.git PULSE
+cd PULSE
 pip install -r requirements.txt
 ```
 
-### Dataset Preparation
+### Quick start: mmRadPose in one command
 
-We evaluate on three public datasets. Download links and licences are provided by the original authors.
+1. Download `mmRadPose_rawdata.tar` from [Zenodo](https://zenodo.org/records/14738837) and unpack it into `data/`:
 
-| Dataset | Link | Notes |
-|---------|------|-------|
-| HuPR | [GitHub](https://github.com/robert80203/HuPR-A-Benchmark-for-Human-Pose-Estimation-Using-Millimeter-Wave-Radar) | RAD tensors, single-person |
-| XRF55 | [Project page](https://aiotgroup.github.io/XRF55/) | RA + RD maps, multi-person |
-| mmRadPose | [IEEE DataPort](https://ieee-dataport.org/documents/mmradpose) | RAD tensors, mocap GT, single-person |
+   ```bash
+   tar -xf mmRadPose_rawdata.tar -C data/
+   ```
 
-After downloading, place or symlink each dataset under `data/`:
+   ```
+   data/mmRadPose_rawdata/
+   ├── radar/       # data_cube_parsed_<id>.npz
+   └── skeletons/   # skeleton_<id>.npy
+   ```
 
-```
-data/
-├── HuPR/
-├── XRF55/
-└── mmRadPose/
-```
+2. Run
 
-Then run the preprocessing scripts:
+   ```bash
+   python run.py --data data/mmRadPose_rawdata
+   ```
 
-```bash
-python tools/preprocess_hupr.py       --root data/HuPR
-python tools/preprocess_xrf55.py      --root data/XRF55
-python tools/preprocess_mmradpose.py  --root data/mmRadPose
-```
+   This prepares the data (once, about 15 minutes), builds the models, loads the [pre-trained checkpoints](#pre-trained-checkpoints) and tests them. At the end it prints MPJPE, PA-MPJPE, MPJVE and AKV of PULSE 1F and PULSE KF on the test people.
 
-XRF55 provides RA and RD maps; `preprocess_xrf55.py` reconstructs the unified RAD tensor following the weighted-distribution procedure described in the paper (Appendix C).
+3. To also train both models from scratch and test the result in the same way, add `--train`:
 
-**Generic paired layout** (also works with `--data_root input_data/`):
+   ```bash
+   python run.py --data data/mmRadPose_rawdata --train
+   ```
 
-```
-<input_root>/<split>/
-  seq_0000/rad.npy   # [T, R, A, D]
-  seq_0000/pose.npy  # [T, J, 3]  (mm, pelvis-centred preferred)
-```
+   On an RTX 4090 this takes about 1 hour for 1F and 2 hours for KF. If it is interrupted, run the same command again; it continues after the last finished epoch.
 
-or per-frame files:
+Useful options: `--models 1f` or `--models kf` for one of the two models, `--seeds 0` to test one checkpoint per model instead of three, `--train_seeds 0 1 2` for several trainings. `python run.py --help` lists all of them.
 
-```
-<input_root>/<split>/rad/*.npy   # [R, A, D]
-<input_root>/<split>/pose/*.npy  # [J, 3]  (matching filenames)
-```
+**Split.** The split is by person: participants 1, 2 and 12 are the test set, participant 3 is the validation set, the other eight are the training set. It can be changed in `configs/pulse_*_mmradpose.yaml`.
 
-### Training
+### Step by step
 
-Single-frame mode on HuPR:
+`run.py` calls these scripts, which can also be used on their own:
 
 ```bash
-python train.py --config configs/pulse_1f_hupr.yaml
+# raw recordings -> data/mmradpose_prepared
+python tools/preprocess_mmradpose.py --data data/mmRadPose_rawdata
+
+# stage 1: the PULSE network (use pulse_kf_mmradpose.yaml for K = 9)
+python train.py --config configs/pulse_1f_mmradpose.yaml --out runs/pulse_1f_seed0
+
+# stage 2: a causal temporal stabiliser on top of the frozen network; it uses the previous output
+python stabilize.py --ckpt runs/pulse_1f_seed0/last.pt --out runs/pulse_1f_seed0
+
+# test any checkpoint
+python eval.py --ckpt runs/pulse_1f_seed0/stab_akv.pt
 ```
 
-Multi-frame mode (K=9):
+Single settings can be changed without editing the file, for example `--set train.seed=1 train.batch_size=32`. The switches `model.prompting`, `model.gate`, `model.local` and `model.scale` remove one part of PULSE each, for ablations.
 
-```bash
-python train.py --config configs/pulse_kf_hupr.yaml
-```
-
-Configuration files for all three datasets are provided under `configs/`.
-
-### Evaluation
-
-```bash
-python eval.py --config configs/pulse_1f_hupr.yaml --ckpt checkpoints/pulse_1f_hupr_best.pth
-```
-
-This reports MPJPE, PA-MPJPE, MPJVE, and AKV without any post-hoc smoothing.
-
-Cross-dataset generalisation (train on HuPR, test on mmRadPose):
-
-```bash
-python eval.py --config configs/pulse_1f_mmradpose.yaml \
-               --ckpt  checkpoints/pulse_1f_hupr_best.pth \
-               --cross_dataset
-```
-
-### Plug-in Usage
-
-To replace the front-end fusion of an existing backbone with PULSE prompting:
+### Use the model in your own code
 
 ```python
-from pulse import PULSEPrompting
+import torch
+from pulse.features import spectrum
+from pulse.inference import load_checkpoint, open_split, predict
 
-# Instantiate the PULSE prompting module
-pulse_front_end = PULSEPrompting(
-    range_bins=64, angle_bins=64, doppler_bins=16,
-    patch_size=(4, 4), embed_dim=32,
-    neighborhood=3, beta=1.0
-)
+model, ckpt = load_checkpoint("checkpoints/<name>.pt", "cuda")
+data = open_split("data/mmradpose_prepared", "test", ckpt["cfg"])
 
-# Forward: returns prompted spatial tokens ready for your backbone
-spatial_tokens = pulse_front_end(H_t)          # single frame
-spatial_tokens = pulse_front_end(H_window)     # multi-frame window
+# all test frames at once: poses [N, 26, 3] in mm relative to the pelvis, and the row of every frame
+poses, rows = predict(model, data, "cuda")
+
+# or frame by frame, as in a live system
+previous = None
+for i in range(100):
+    radar, _, row = data[[i]]
+    if data.frame[row.item()] == 0:
+        previous = None                                  # a new recording starts
+    with torch.no_grad():
+        previous = model(spectrum(radar.cuda()), previous)  # [1, 26, 3]
 ```
-
-See `examples/plugin_mmdiff.py` and `examples/plugin_millimamba.py` for complete integration examples.
 
 ---
 
 ## Pre-trained Checkpoints
 
-| Model | Dataset | MPJPE | MPJVE | Download |
-|-------|---------|-------|-------|----------|
-| PULSE 1F | HuPR | 60.57 | 9.78 | [link](#) |
-| PULSE KF | HuPR | 58.64 | 8.16 | [link](#) |
-| PULSE 1F | XRF55 | 70.34 | 15.33 | [link](#) |
-| PULSE KF | XRF55 | 68.99 | 14.05 | [link](#) |
-| PULSE 1F | mmRadPose | 68.83 | 12.90 | [link](#) |
-| PULSE KF | mmRadPose | 67.56 | 11.70 | [link](#) |
+| Model | Dataset | Input | Parameters | Files |
+|-------|---------|-------|------------|-------|
+| PULSE 1F | mmRadPose | current frame | 12.4 M | [seed 0](checkpoints/PULSE-1F-stab-AKV6.5_mmRadPose_26j_test-p1p2p12_ep20_seed0.pt) · [seed 1](checkpoints/PULSE-1F-stab-AKV6.5_mmRadPose_26j_test-p1p2p12_ep20_seed1.pt) · [seed 2](checkpoints/PULSE-1F-stab-AKV6.5_mmRadPose_26j_test-p1p2p12_ep20_seed2.pt) |
+| PULSE KF | mmRadPose | last 9 frames | 12.4 M | [seed 0](checkpoints/PULSE-KF9-stab-AKV5.4_mmRadPose_26j_test-p1p2p12_ep20_seed0.pt) · [seed 1](checkpoints/PULSE-KF9-stab-AKV5.4_mmRadPose_26j_test-p1p2p12_ep20_seed1.pt) · [seed 2](checkpoints/PULSE-KF9-stab-AKV5.4_mmRadPose_26j_test-p1p2p12_ep20_seed2.pt) |
 
-<!-- Replace [link](#) with actual release asset URLs once uploaded -->
+The files are in `checkpoints/` and come with `git clone`. Each one holds the weights in half precision and the full configuration. The parameters include the temporal stabiliser of stage 2 (0.4 M).
+
+The file name gives the model, the AKV setting of the stabiliser, the dataset, the number of joints, the test people, the epochs and the seed.
 
 ---
 
@@ -207,19 +183,23 @@ See `examples/plugin_mmdiff.py` and `examples/plugin_millimamba.py` for complete
 
 ```
 PULSE/
-├── configs/                  # YAML configs for all datasets and modes
-├── data/                     # Symlink or place datasets here
-├── tools/                    # Preprocessing scripts
+├── run.py                     # Everything in one command: data, weights, test, training
+├── train.py                   # Stage 1: PULSE network
+├── stabilize.py               # Stage 2: temporal stabiliser
+├── eval.py                    # Test one checkpoint
+├── configs/                   # Settings of PULSE 1F and PULSE KF
+├── checkpoints/               # Pre-trained weights
+├── weights.json               # Names and checksums of the weights
+├── data/                      # Place the dataset here
+├── tools/
+│   └── preprocess_mmradpose.py   # Raw recordings -> prepared data
 ├── pulse/
-│   ├── model.py              # Full PULSE model
-│   ├── prompting.py          # Confidence-gated cross-attention module
-│   ├── tokenizer.py          # Spatial and Doppler tokenization
-│   └── multiframe.py         # Multi-frame Doppler aggregation
-├── examples/
-│   ├── plugin_mmdiff.py
-│   └── plugin_millimamba.py
-├── train.py
-├── eval.py
+│   ├── model.py               # PULSE model and stabiliser
+│   ├── features.py            # Radar processing: range-Doppler cube -> network input
+│   ├── data.py                # Prepared data, split by person, batches
+│   ├── inference.py           # Checkpoints and predictions
+│   └── metrics.py             # MPJPE, PA-MPJPE, MPJVE, AKV
+├── tests/                     # Unit tests, no dataset needed
 ├── requirements.txt
 └── README.md
 ```
@@ -228,9 +208,11 @@ PULSE/
 
 ## Hyperparameters
 
+Settings of `configs/pulse_1f_mmradpose.yaml` and `configs/pulse_kf_mmradpose.yaml`:
+
 | Parameter | Value |
 |-----------|-------|
-| Range × Angle resolution | 64 × 64 (after resampling) |
+| Range × Angle resolution | 64 × 64 (8 azimuth × 8 elevation beams) |
 | Doppler bins $D$ | 16 |
 | Spatial patch size $P_r \times P_a$ | 4 × 4 |
 | Spatial tokens $N_s$ | 256 |
@@ -241,11 +223,11 @@ PULSE/
 | Cross-attention neighbourhood | 3 × 3 patch window |
 | Gate strength $\beta$ | 1.0 |
 | Multi-frame window $K$ | 9 |
-| Optimizer | Adam |
-| Learning rate | 1e-4 |
+| Optimizer | AdamW |
+| Learning rate | one-cycle, at most 1e-3 |
 | Weight decay | 0.01 |
-| Batch size | 8 |
-| Epochs | 100 |
+| Batch size | 64 |
+| Epochs | 20 |
 
 ---
 
@@ -264,10 +246,8 @@ If you find this work useful, please cite:
 
 ---
 
----
-
 ## Licence
 
-This project is released under the MIT Licence. See [LICENSE](LICENSE) for details.
+This project is released under the MIT Licence.
 
-The datasets (HuPR, XRF55, mmRadPose) are subject to their own licences; please refer to the respective dataset pages before use.
+The mmRadPose dataset has its own licence (CC BY-SA 4.0); see its [download page](https://zenodo.org/records/14738837).

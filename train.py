@@ -1,348 +1,153 @@
-"""Training entry for PULSE.
+"""First stage: train the PULSE network on mmRadPose.
 
-Expects paired RAD tensors and 3D poses under ``data_root`` (see Dataset below).
+    python train.py --config configs/pulse_1f_mmradpose.yaml --out runs/pulse_1f_seed0 [--set train.seed=1 ...]
 
-Example
--------
-    python train.py --config configs/pulse_1f_hupr.yaml
-    python train.py --config configs/pulse_kf_hupr.yaml
+Running the same command again resumes from <out>/last.pt. The person in ``val_people`` is only used to report progress; the
+weights after the last epoch are kept. The test people are not read here, see eval.py. The second stage is stabilize.py.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
+import random
+import sys
 import time
-from pathlib import Path
 
 import numpy as np
 import torch
-import torch.nn as nn
-from torch.utils.data import DataLoader, Dataset
+import yaml
 
-from pulse import PULSE, PULSEConfig
-
-try:
-    import yaml
-except ImportError:  # pragma: no cover
-    yaml = None
+from pulse.data import Loader
+from pulse.features import shift_range, spectrum
+from pulse.inference import open_split, test
+from pulse.metrics import METRICS
+from pulse.model import PULSE, Drop, PULSEConfig
 
 
-# ---------------------------------------------------------------------------
-# Dataset: paired RAD (.npy) + pose (.npy)
-# ---------------------------------------------------------------------------
-# Supported layouts under ``root`` (e.g. data/HuPR or input_data/):
-#
-#   A) Frame folders
-#      root/{train,val,test}/
-#          rad/  *.npy   shape [R, A, D]
-#          pose/ *.npy   shape [J, 3]   (same stem)
-#
-#   B) Sequence files
-#      root/{train,val,test}/
-#          seq_*/rad.npy    [T, R, A, D]
-#          seq_*/pose.npy   [T, J, 3]
-#
-# Multi-frame mode (k_frames > 1) samples contiguous windows ending at t.
+def load_config(path, overrides=()):
+    """YAML file plus ``section.key=value`` overrides."""
+    with open(path, encoding="utf8") as f:
+        cfg = yaml.safe_load(f)
+    for item in overrides:
+        key, value = item.split("=", 1)
+        section, name = key.split(".")
+        if section != "model" and name not in cfg[section]:
+            sys.exit(f"unknown option {key}")
+        cfg[section][name] = yaml.safe_load(value)
+    return cfg
 
 
-class RADPoseDataset(Dataset):
-    """Paired mmWave RAD tensors and pelvis-centred 3D joint coordinates."""
+def learning_rate(step, maximum, total, warm_up=0.1):
+    """One-cycle schedule: cosine from maximum/25 up during the first tenth, then cosine down to almost zero. It depends only on
+    the step, so a resumed run needs no scheduler state."""
 
-    def __init__(
-        self,
-        root: str | Path,
-        split: str = "train",
-        k_frames: int = 1,
-        pose_scale: float = 1.0,
-    ) -> None:
-        self.root = Path(root)
-        self.split_dir = self.root / split
-        if not self.split_dir.is_dir():
-            # allow root itself to be the split folder
-            self.split_dir = self.root
-        self.k_frames = max(1, int(k_frames))
-        self.pose_scale = float(pose_scale)
+    def cosine(a, b, t):
+        return b + (a - b) * (1 + math.cos(math.pi * t)) / 2
 
-        self.samples: list[tuple[np.ndarray, np.ndarray]] = []
-        self._index: list[tuple[int, int]] = []  # (seq_id, end_frame)
-        self._load()
-
-    def _load(self) -> None:
-        rad_dir = self.split_dir / "rad"
-        pose_dir = self.split_dir / "pose"
-
-        if rad_dir.is_dir() and pose_dir.is_dir():
-            # Layout A: per-frame files
-            rad_files = sorted(rad_dir.glob("*.npy"))
-            rads, poses = [], []
-            for rf in rad_files:
-                pf = pose_dir / rf.name
-                if not pf.exists():
-                    continue
-                rads.append(np.load(rf).astype(np.float32))
-                poses.append(np.load(pf).astype(np.float32) * self.pose_scale)
-            if not rads:
-                raise FileNotFoundError(
-                    f"No paired rad/pose .npy under {rad_dir} and {pose_dir}"
-                )
-            # treat the whole split as one sequence for windowing
-            rad_seq = np.stack(rads, axis=0)
-            pose_seq = np.stack(poses, axis=0)
-            self.samples.append((rad_seq, pose_seq))
-        else:
-            # Layout B: sequence subfolders
-            seq_dirs = sorted(
-                d for d in self.split_dir.iterdir()
-                if d.is_dir() and (d / "rad.npy").exists() and (d / "pose.npy").exists()
-            )
-            if not seq_dirs:
-                raise FileNotFoundError(
-                    f"No data found under {self.split_dir}. "
-                    "Expected rad/+pose/ frame folders or seq_*/rad.npy+pose.npy."
-                )
-            for d in seq_dirs:
-                rad = np.load(d / "rad.npy").astype(np.float32)
-                pose = np.load(d / "pose.npy").astype(np.float32) * self.pose_scale
-                if rad.ndim != 4 or pose.ndim != 3:
-                    raise ValueError(
-                        f"{d}: rad must be [T,R,A,D], pose [T,J,3]; "
-                        f"got {rad.shape}, {pose.shape}"
-                    )
-                self.samples.append((rad, pose))
-
-        for sid, (rad, pose) in enumerate(self.samples):
-            t = min(rad.shape[0], pose.shape[0])
-            start = self.k_frames - 1
-            for end in range(start, t):
-                self._index.append((sid, end))
-
-        if not self._index:
-            raise RuntimeError(
-                f"Split too short for k_frames={self.k_frames} under {self.split_dir}"
-            )
-
-    def __len__(self) -> int:
-        return len(self._index)
-
-    def __getitem__(self, idx: int):
-        sid, end = self._index[idx]
-        rad_seq, pose_seq = self.samples[sid]
-        start = end - self.k_frames + 1
-        # Per-frame intensity normalisation (Appendix C.5)
-        window = rad_seq[start : end + 1].copy()
-        for i in range(window.shape[0]):
-            m = np.abs(window[i]).mean() + 1e-6
-            window[i] = window[i] / m
-
-        pose = pose_seq[end].astype(np.float32)  # predict current frame
-        if self.k_frames == 1:
-            rad = torch.from_numpy(window[0])           # [R, A, D]
-        else:
-            rad = torch.from_numpy(window)              # [K, R, A, D]
-        return rad, torch.from_numpy(pose.copy())
+    up = max(1.0, warm_up * total - 1)
+    if step <= up:
+        return cosine(maximum / 25, maximum, step / up)
+    return cosine(maximum, maximum / 25e4, min(1.0, (step - up) / (total - 1 - up)))
 
 
-# ---------------------------------------------------------------------------
-# Metrics (shared with eval.py)
-# ---------------------------------------------------------------------------
-
-def mpjpe(pred: torch.Tensor, gt: torch.Tensor) -> torch.Tensor:
-    """Mean Per Joint Position Error (mm). pred/gt: [..., J, 3]."""
-    return torch.norm(pred - gt, dim=-1).mean()
+def distance(a, b):
+    """Mean over the joints of the Euclidean distance in mm."""
+    return (a - b).norm(dim=-1).mean()
 
 
-def pa_mpjpe(pred: torch.Tensor, gt: torch.Tensor) -> torch.Tensor:
-    """Procrustes-aligned MPJPE. pred/gt: [B, J, 3] or [J, 3]."""
-    if pred.dim() == 2:
-        pred, gt = pred.unsqueeze(0), gt.unsqueeze(0)
-    b = pred.shape[0]
-    errors = []
-    for i in range(b):
-        p = pred[i] - pred[i].mean(dim=0, keepdim=True)
-        g = gt[i] - gt[i].mean(dim=0, keepdim=True)
-        # Kabsch
-        h = p.transpose(0, 1) @ g
-        u, _, vh = torch.linalg.svd(h)
-        r = vh.transpose(0, 1) @ u.transpose(0, 1)
-        if torch.det(r) < 0:
-            vh = vh.clone()
-            vh[-1] *= -1
-            r = vh.transpose(0, 1) @ u.transpose(0, 1)
-        p_aligned = p @ r
-        errors.append(torch.norm(p_aligned - g, dim=-1).mean())
-    return torch.stack(errors).mean()
+def save(obj, path):
+    torch.save(obj, path + ".tmp")
+    os.replace(path + ".tmp", path)
 
 
-def velocity_metrics(
-    pred_seq: torch.Tensor, gt_seq: torch.Tensor
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """MPJVE and AKV over a sequence [T, J, 3] (Delta t = 1 frame)."""
-    if pred_seq.shape[0] < 2:
-        z = pred_seq.new_tensor(0.0)
-        return z, z
-    v_hat = pred_seq[1:] - pred_seq[:-1]
-    v_gt = gt_seq[1:] - gt_seq[:-1]
-    mpjve = torch.norm(v_hat - v_gt, dim=-1).mean()
-    akv = torch.norm(v_hat, dim=-1).mean()
-    return mpjve, akv
+def train(cfg, out, device="cuda"):
+    T = cfg["train"]
+    os.makedirs(out, exist_ok=True)
+    last, device = os.path.join(out, "last.pt"), torch.device(device)
+    random.seed(T["seed"]), np.random.seed(T["seed"]), torch.manual_seed(T["seed"])
+    torch.set_float32_matmul_precision("high")
+    torch.backends.cudnn.benchmark = True
 
+    pairs = T["velocity"] > 0  # also load frame t-1
+    data, val = open_split(cfg["data"]["root"], "train", cfg, pairs=pairs), open_split(cfg["data"]["root"], "val", cfg)
+    loader = Loader(data, T["batch_size"], shuffle=True, seed=T["seed"], workers=T["workers"])
+    model = PULSE(PULSEConfig(**cfg["model"])).to(device)
+    model.set_pose_stats(*data.pose_stats())
+    for m in model.modules():
+        if isinstance(m, Drop):
+            m.pair = pairs
+    step_model = torch.compile(model) if T["compile"] else model  # the same weights
+    adamw = torch.optim.AdamW(model.parameters(), lr=T["lr"], weight_decay=T["weight_decay"], fused=device.type == "cuda")
+    total, first, history = T["epochs"] * len(loader), 1, []
 
-# ---------------------------------------------------------------------------
-# Config helpers
-# ---------------------------------------------------------------------------
+    if os.path.exists(last):
+        s = torch.load(last, map_location=device, weights_only=True)
+        ignore = {"workers", "compile"}
+        if s["cfg"]["model"] != cfg["model"] or any(s["cfg"]["train"][k] != v for k, v in T.items() if k not in ignore):
+            sys.exit(f"{last} was trained with other settings; use another --out")
+        if s["epoch"] == T["epochs"]:
+            print(f"{last}: already finished")
+            return last
+        model.load_state_dict(s["model"]), adamw.load_state_dict(s["optimizer"])
+        torch.set_rng_state(s["rng"].cpu())
+        if device.type == "cuda":
+            torch.cuda.set_rng_state(s["cuda_rng"].cpu())
+        first, history = s["epoch"] + 1, s["history"]
 
-def load_config(path: str | Path) -> dict:
-    path = Path(path)
-    text = path.read_text(encoding="utf-8")
-    if path.suffix in {".yaml", ".yml"}:
-        if yaml is None:
-            raise ImportError("Please `pip install pyyaml` to load YAML configs.")
-        return yaml.safe_load(text)
-    return json.loads(text)
-
-
-def config_to_pulse(cfg: dict) -> PULSEConfig:
-    m = cfg.get("model", cfg)
-    return PULSEConfig(
-        in_range=int(m.get("in_range", 256)),
-        in_angle=int(m.get("in_angle", 128)),
-        doppler_bins=int(m.get("doppler_bins", 16)),
-        work_range=int(m.get("work_range", 64)),
-        work_angle=int(m.get("work_angle", 64)),
-        patch_size=int(m.get("patch_size", 4)),
-        embed_dim=int(m.get("embed_dim", 32)),
-        num_heads=int(m.get("num_heads", 4)),
-        neighbor_patches=int(m.get("neighbor_patches", 3)),
-        beta=float(m.get("beta", 1.0)),
-        depth=int(m.get("depth", 4)),
-        mlp_ratio=float(m.get("mlp_ratio", 4.0)),
-        dropout=float(m.get("dropout", 0.1)),
-        num_joints=int(m.get("num_joints", 17)),
-        reg_hidden=int(m.get("reg_hidden", 512)),
-        k_frames=int(m.get("k_frames", cfg.get("k_frames", 1))),
-    )
-
-
-def build_loaders(cfg: dict):
-    data_cfg = cfg.get("data", {})
-    root = data_cfg.get("root", "data/HuPR")
-    k = int(cfg.get("model", cfg).get("k_frames", cfg.get("k_frames", 1)))
-    pose_scale = float(data_cfg.get("pose_scale", 1.0))
-    bs = int(cfg.get("train", {}).get("batch_size", 8))
-    nw = int(cfg.get("train", {}).get("num_workers", 0))
-
-    train_set = RADPoseDataset(root, split=data_cfg.get("train_split", "train"),
-                               k_frames=k, pose_scale=pose_scale)
-    val_split = data_cfg.get("val_split", "val")
-    val_root = Path(root) / val_split
-    if not val_root.is_dir() and not (Path(root) / "rad").is_dir():
-        val_set = train_set
-    else:
-        try:
-            val_set = RADPoseDataset(root, split=val_split, k_frames=k,
-                                     pose_scale=pose_scale)
-        except FileNotFoundError:
-            val_set = train_set
-
-    train_loader = DataLoader(
-        train_set, batch_size=bs, shuffle=True, num_workers=nw, drop_last=True
-    )
-    val_loader = DataLoader(
-        val_set, batch_size=bs, shuffle=False, num_workers=nw
-    )
-    return train_loader, val_loader
-
-
-# ---------------------------------------------------------------------------
-# Train / validate
-# ---------------------------------------------------------------------------
-
-@torch.no_grad()
-def validate(model: nn.Module, loader: DataLoader, device: torch.device) -> dict:
-    model.eval()
-    total_mpjpe, n = 0.0, 0
-    for rad, pose in loader:
-        rad, pose = rad.to(device), pose.to(device)
-        pred = model(rad)
-        total_mpjpe += float(mpjpe(pred, pose)) * rad.size(0)
-        n += rad.size(0)
-    return {"mpjpe": total_mpjpe / max(n, 1)}
-
-
-def train(cfg: dict) -> None:
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    pulse_cfg = config_to_pulse(cfg)
-    model = PULSE(pulse_cfg).to(device)
-
-    train_loader, val_loader = build_loaders(cfg)
-    tcfg = cfg.get("train", {})
-    lr = float(tcfg.get("lr", 1e-4))
-    wd = float(tcfg.get("weight_decay", 0.01))
-    epochs = int(tcfg.get("epochs", 100))
-    clip = float(tcfg.get("grad_clip", 1.0))
-    save_dir = Path(tcfg.get("save_dir", "checkpoints"))
-    save_dir.mkdir(parents=True, exist_ok=True)
-    tag = tcfg.get("tag", "pulse")
-
-    optim = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=wd)
-    best = float("inf")
-
-    print(
-        f"Device={device} | params={sum(p.numel() for p in model.parameters())/1e6:.2f}M "
-        f"| k_frames={pulse_cfg.k_frames} | train={len(train_loader.dataset)}"
-    )
-
-    for epoch in range(1, epochs + 1):
+    parameters = sum(p.numel() for p in model.parameters()) / 1e6
+    print(f"{out}: {parameters:.1f} M parameters, K = {model.cfg.k_frames}, {len(data)} training and {len(val)} validation frames")
+    for epoch in range(first, T["epochs"] + 1):
         model.train()
-        t0 = time.time()
-        running = 0.0
-        for rad, pose in train_loader:
-            rad, pose = rad.to(device), pose.to(device)
-            pred = model(rad)
-            loss = PULSE.compute_loss(pred, pose)
-            optim.zero_grad(set_to_none=True)
+        loader.epoch, t0, summed = epoch, time.time(), torch.zeros((), device=device)
+        for i, (radar, pose, _) in enumerate(loader):
+            for group in adamw.param_groups:
+                group["lr"] = learning_rate((epoch - 1) * len(loader) + i, T["lr"], total)
+            x, pose = spectrum(radar.to(device, non_blocking=True)), pose.to(device, non_blocking=True)
+            if T["range_shift"]:
+                x = shift_range(x, torch.randint(-T["range_shift"], T["range_shift"] + 1, (len(x),), device=device))
+            if pairs:  # frames t, then frames t-1
+                x, pose = torch.cat([x[:, 1:], x[:, :-1]]), torch.cat([pose[:, 0], pose[:, 1]])
+            with torch.autocast(device.type, torch.bfloat16):
+                pred = step_model(x)
+            loss = position = distance(pred, pose)
+            if pairs:
+                (now, before), (true_now, true_before) = pred.chunk(2), pose.chunk(2)
+                loss = position + T["velocity"] * distance(now - before, true_now - true_before)
+            adamw.zero_grad(set_to_none=True)
             loss.backward()
-            if clip > 0:
-                nn.utils.clip_grad_norm_(model.parameters(), clip)
-            optim.step()
-            running += float(loss) * rad.size(0)
-
-        train_loss = running / max(len(train_loader.dataset), 1)
-        val = validate(model, val_loader, device)
+            if T["grad_clip"]:
+                torch.nn.utils.clip_grad_norm_(model.parameters(), T["grad_clip"])
+            adamw.step()
+            summed += position.detach()
+            if (i + 1) % 500 == 0:
+                mean = summed.item() / (i + 1)
+                if not math.isfinite(mean):
+                    sys.exit("the loss is not finite")
+                print(f"  epoch {epoch} step {i + 1}/{len(loader)}: training error {mean:.1f} mm", flush=True)
+        m, _, _ = test(model, val, device)
+        row = {"epoch": epoch, "train_MPJPE": summed.item() / len(loader), **{k: m[k] for k in METRICS}}
+        history.append(row)
+        rng = {"rng": torch.get_rng_state(), "cuda_rng": torch.cuda.get_rng_state() if device.type == "cuda" else None}
+        state = {"model": model.state_dict(), "model_cfg": model.cfg.to_dict(), "cfg": cfg, "epoch": epoch, "history": history}
+        save({**state, "optimizer": adamw.state_dict(), **rng}, last)
+        with open(os.path.join(out, "history.json"), "w") as f:
+            json.dump(history, f, indent=1)
+        scores = " ".join(f"{k} {m[k]:.2f}" for k in METRICS)
         print(
-            f"[{epoch:03d}/{epochs}] loss={train_loss:.4f} "
-            f"val_mpjpe={val['mpjpe']:.4f} ({time.time()-t0:.1f}s)"
+            f"epoch {epoch}/{T['epochs']}: training error {row['train_MPJPE']:.1f} mm | validation {scores} | {time.time() - t0:.0f} s",
+            flush=True,
         )
-
-        if val["mpjpe"] < best:
-            best = val["mpjpe"]
-            ckpt = save_dir / f"{tag}_best.pth"
-            torch.save(
-                {"model": model.state_dict(), "cfg": pulse_cfg.__dict__, "epoch": epoch},
-                ckpt,
-            )
-            print(f"  saved {ckpt} (best mpjpe={best:.4f})")
-
-    # final checkpoint
-    torch.save(
-        {"model": model.state_dict(), "cfg": pulse_cfg.__dict__, "epoch": epochs},
-        save_dir / f"{tag}_last.pth",
-    )
-
-
-def parse_args():
-    p = argparse.ArgumentParser(description="Train PULSE")
-    p.add_argument("--config", type=str, required=True, help="Path to YAML config")
-    p.add_argument("--data_root", type=str, default=None,
-                   help="Override data.root (e.g. input_data/)")
-    return p.parse_args()
+    return last
 
 
 if __name__ == "__main__":
-    args = parse_args()
-    cfg = load_config(args.config)
-    if args.data_root is not None:
-        cfg.setdefault("data", {})["root"] = args.data_root
-    train(cfg)
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--config", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--set", nargs="*", default=[], metavar="section.key=value")
+    ap.add_argument("--device", default="cuda")
+    a = ap.parse_args()
+    train(load_config(a.config, a.set), a.out, a.device)
