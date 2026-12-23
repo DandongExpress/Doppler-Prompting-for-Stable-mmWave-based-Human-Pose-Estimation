@@ -1,0 +1,41 @@
+{
+  "url": "https://github.com/DandongExpress/Doppler-Prompting-for-Stable-mmWave-based-Human-Pose-Estimation/releases/download/v2.0",
+  "files": [
+    {
+      "model": "1f",
+      "seed": 0,
+      "name": "PULSE-1F-stab-AKV6.5_mmRadPose_26j_test-p1p2p12_ep20_seed0_cdde9927.pt",
+      "sha256": "143228f94ce509df6a787a24a38ec7332a4ed44fe4b4ff261dc6d9c43c4b8145"
+    },
+    {
+      "model": "1f",
+      "seed": 1,
+      "name": "PULSE-1F-stab-AKV6.5_mmRadPose_26j_test-p1p2p12_ep20_seed1_8fa92719.pt",
+      "sha256": "15886d04dbf69c21b4af19deb33ad3e83161e3234817b30931fbc67c2d1f9714"
+    },
+    {
+      "model": "1f",
+      "seed": 2,
+      "name": "PULSE-1F-stab-AKV6.5_mmRadPose_26j_test-p1p2p12_ep20_seed2_d9dbe690.pt",
+      "sha256": "5bbaa2d4f2ff85b10e93e86609f6fb0545466cab8bfa9688996052df2dbc1e94"
+    },
+    {
+      "model": "kf",
+      "seed": 0,
+      "name": "PULSE-KF9-stab-AKV5.4_mmRadPose_26j_test-p1p2p12_ep20_seed0_479a12ef.pt",
+      "sha256": "6ce6ef62d00f269a7ff40c5237e3ed2271f52cea4d25faf3c8d38815bad0249b"
+    },
+    {
+      "model": "kf",
+      "seed": 1,
+      "name": "PULSE-KF9-stab-AKV5.4_mmRadPose_26j_test-p1p2p12_ep20_seed1_63765c28.pt",
+      "sha256": "5195ae1c7097f2cbe15eac0d1ed79d5499f6a1f9660aeccebecfa076e63ae742"
+    },
+    {
+      "model": "kf",
+      "seed": 2,
+      "name": "PULSE-KF9-stab-AKV5.4_mmRadPose_26j_test-p1p2p12_ep20_seed2_c4f94671.pt",
+      "sha256": "24495f70ed8f1d51b5b899fc49f8d95ba3b0269c62737821fd567ef66edd9209"
+    }
+  ]
+}
