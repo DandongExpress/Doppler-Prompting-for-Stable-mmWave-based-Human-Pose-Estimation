@@ -1,32 +1,34 @@
-# PULSE multi-frame (K=9) on mmRadPose
+# PULSE multi-frame (KF, K = 9) on mmRadPose: the settings of the released weights.
+# Used by run.py --train, train.py and stabilize.py. Everything not listed under "model" is the default in pulse/model.py.
 model:
   k_frames: 9
-  doppler_bins: 16
-  work_range: 64
-  work_angle: 64
-  patch_size: 4
   embed_dim: 32
-  num_heads: 4
-  neighbor_patches: 3
-  beta: 1.0
   depth: 4
+  num_heads: 4
+  neighborhood: 3          # 3 x 3 patches
+  beta: 1.0
   dropout: 0.1
-  num_joints: 17
-  reg_hidden: 512
+  head_hidden: 1408        # hidden units of the pose MLP; 12.0 M parameters in total
 
 data:
-  root: data/mmRadPose
-  train_split: train
-  val_split: val
-  test_split: test
-  pose_scale: 1.0
+  root: data/mmradpose_prepared
+  val_people: [3]
+  test_people: [1, 2, 12]  # everybody else is training data
 
 train:
-  batch_size: 8
-  lr: 1.0e-4
+  seed: 0
+  epochs: 20               # the weights after the last epoch are used
+  batch_size: 64
+  lr: 1.0e-3               # maximum of the one-cycle schedule, AdamW
   weight_decay: 0.01
-  epochs: 100
   grad_clip: 1.0
-  num_workers: 0
-  save_dir: checkpoints
-  tag: pulse_kf_mmradpose
+  velocity: 0.3            # weight of the velocity error between frames t-1 and t (0: position loss only)
+  range_shift: 4           # random shift of the scene by up to this many range cells
+  workers: 4               # reader threads
+  compile: true            # torch.compile for the training step
+
+stabilizer:                # second stage, not part of the paper, see stabilize.py
+  velocity: 1.0
+  copies: 2                # changed copies of the training recordings
+  change: 1.0              # strength of these changes, chosen on the validation person
+  target_akv: 5.4          # the smoothness weight is set so that the AKV on the validation person ends just below this value
