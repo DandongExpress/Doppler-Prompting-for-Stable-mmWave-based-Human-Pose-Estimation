@@ -42,7 +42,7 @@ A **multi-frame extension** (PULSE-KF) replaces single-frame Doppler tokens with
 
 ---
 
-## Results
+## Results in the paper
 
 ### Single-person evaluation
 
@@ -107,7 +107,7 @@ pip install -r requirements.txt
    python run.py --data data/mmRadPose_rawdata
    ```
 
-   This downloads the [pre-trained checkpoints](#pre-trained-checkpoints), prepares the data (once, about 15 minutes), builds the models, loads the weights and tests them. At the end it prints MPJPE, PA-MPJPE, MPJVE and AKV of PULSE 1F and PULSE KF on the test people.
+   This prepares the data (once, about 15 minutes), builds the models, loads the [pre-trained checkpoints](#pre-trained-checkpoints) and tests them. At the end it prints MPJPE, PA-MPJPE, MPJVE and AKV of PULSE 1F and PULSE KF on the test people.
 
 3. To also train both models from scratch and test the result in the same way, add `--train`:
 
@@ -164,72 +164,18 @@ for i in range(100):
         previous = model(spectrum(radar.cuda()), previous)  # [1, 26, 3]
 ```
 
-### HuPR and XRF55
-
-| Dataset | Link | Notes |
-|---------|------|-------|
-| HuPR | [GitHub](https://github.com/robert80203/HuPR-A-Benchmark-for-Human-Pose-Estimation-Using-Millimeter-Wave-Radar) | RAD tensors, single-person |
-| XRF55 | [Project page](https://aiotgroup.github.io/XRF55/) | RA + RD maps, multi-person |
-
-Place or symlink the datasets as `data/HuPR/` and `data/XRF55/`. Their training code is in `legacy/`:
-
-```bash
-python tools/preprocess_hupr.py   --root data/HuPR
-python tools/preprocess_xrf55.py  --root data/XRF55
-python legacy/train.py --config configs/pulse_1f_hupr.yaml      # or pulse_kf_hupr, pulse_1f_xrf55, pulse_kf_xrf55
-python legacy/eval.py  --config configs/pulse_1f_hupr.yaml --ckpt checkpoints/pulse_1f_hupr_best.pth
-```
-
-XRF55 provides RA and RD maps; `preprocess_xrf55.py` reconstructs the unified RAD tensor following the weighted-distribution procedure described in the paper (Appendix C).
-
-`legacy/train.py` also reads other datasets in this layout:
-
-```
-<input_root>/<split>/
-  seq_0000/rad.npy   # [T, R, A, D]
-  seq_0000/pose.npy  # [T, J, 3]  (mm, pelvis-centred preferred)
-```
-
-or per-frame files:
-
-```
-<input_root>/<split>/rad/*.npy   # [R, A, D]
-<input_root>/<split>/pose/*.npy  # [J, 3]  (matching filenames)
-```
-
-### Plug-in Usage
-
-To replace the front-end fusion of an existing backbone with PULSE prompting:
-
-```python
-from pulse import PULSEPrompting
-
-# Instantiate the PULSE prompting module
-pulse_front_end = PULSEPrompting(
-    range_bins=64, angle_bins=64, doppler_bins=16,
-    patch_size=(4, 4), embed_dim=32,
-    neighborhood=3, beta=1.0
-)
-
-# Forward: returns prompted spatial tokens ready for your backbone
-spatial_tokens = pulse_front_end(H_t)          # single frame
-spatial_tokens = pulse_front_end(H_window)     # multi-frame window
-```
-
-See `examples/plugin_mmdiff.py` and `examples/plugin_millimamba.py` for complete integration examples (`python -m examples.plugin_mmdiff`).
-
 ---
 
 ## Pre-trained Checkpoints
 
-| Model | Dataset | Input | Parameters | Download |
-|-------|---------|-------|------------|----------|
-| PULSE 1F | mmRadPose | current frame | 12.4 M | [seed 0](https://github.com/DandongExpress/Doppler-Prompting-for-Stable-mmWave-based-Human-Pose-Estimation/releases/download/v2.0/PULSE-1F-stab-AKV6.5_mmRadPose_26j_test-p1p2p12_ep20_seed0_cdde9927.pt) · [seed 1](https://github.com/DandongExpress/Doppler-Prompting-for-Stable-mmWave-based-Human-Pose-Estimation/releases/download/v2.0/PULSE-1F-stab-AKV6.5_mmRadPose_26j_test-p1p2p12_ep20_seed1_8fa92719.pt) · [seed 2](https://github.com/DandongExpress/Doppler-Prompting-for-Stable-mmWave-based-Human-Pose-Estimation/releases/download/v2.0/PULSE-1F-stab-AKV6.5_mmRadPose_26j_test-p1p2p12_ep20_seed2_d9dbe690.pt) |
-| PULSE KF | mmRadPose | last 9 frames | 12.4 M | [seed 0](https://github.com/DandongExpress/Doppler-Prompting-for-Stable-mmWave-based-Human-Pose-Estimation/releases/download/v2.0/PULSE-KF9-stab-AKV5.4_mmRadPose_26j_test-p1p2p12_ep20_seed0_479a12ef.pt) · [seed 1](https://github.com/DandongExpress/Doppler-Prompting-for-Stable-mmWave-based-Human-Pose-Estimation/releases/download/v2.0/PULSE-KF9-stab-AKV5.4_mmRadPose_26j_test-p1p2p12_ep20_seed1_63765c28.pt) · [seed 2](https://github.com/DandongExpress/Doppler-Prompting-for-Stable-mmWave-based-Human-Pose-Estimation/releases/download/v2.0/PULSE-KF9-stab-AKV5.4_mmRadPose_26j_test-p1p2p12_ep20_seed2_c4f94671.pt) |
+| Model | Dataset | Input | Parameters | Files |
+|-------|---------|-------|------------|-------|
+| PULSE 1F | mmRadPose | current frame | 12.4 M | [seed 0](checkpoints/PULSE-1F-stab-AKV6.5_mmRadPose_26j_test-p1p2p12_ep20_seed0.pt) · [seed 1](checkpoints/PULSE-1F-stab-AKV6.5_mmRadPose_26j_test-p1p2p12_ep20_seed1.pt) · [seed 2](checkpoints/PULSE-1F-stab-AKV6.5_mmRadPose_26j_test-p1p2p12_ep20_seed2.pt) |
+| PULSE KF | mmRadPose | last 9 frames | 12.4 M | [seed 0](checkpoints/PULSE-KF9-stab-AKV5.4_mmRadPose_26j_test-p1p2p12_ep20_seed0.pt) · [seed 1](checkpoints/PULSE-KF9-stab-AKV5.4_mmRadPose_26j_test-p1p2p12_ep20_seed1.pt) · [seed 2](checkpoints/PULSE-KF9-stab-AKV5.4_mmRadPose_26j_test-p1p2p12_ep20_seed2.pt) |
 
-`run.py` downloads these files by itself. To do it by hand, put them into `checkpoints/`. Each file holds the weights and the full configuration. The parameters include the temporal stabiliser of stage 2 (0.4 M).
+The files are in `checkpoints/` and come with `git clone`. Each one holds the weights in half precision and the full configuration. The parameters include the temporal stabiliser of stage 2 (0.4 M).
 
-The file name gives the model, the AKV setting of the stabiliser, the dataset, the number of joints, the test people, the epochs, the seed and the first digits of the SHA-256 of the weights.
+The file name gives the model, the AKV setting of the stabiliser, the dataset, the number of joints, the test people, the epochs and the seed.
 
 ---
 
@@ -237,26 +183,23 @@ The file name gives the model, the AKV setting of the stabiliser, the dataset, t
 
 ```
 PULSE/
-├── run.py                    # mmRadPose in one command: weights, data, test, training
-├── train.py                  # Stage 1: PULSE network
-├── stabilize.py              # Stage 2: temporal stabiliser
-├── eval.py                   # Test one checkpoint
-├── weights.json              # Names and checksums of the released checkpoints
-├── configs/                  # YAML configs for all datasets and modes
-├── data/                     # Place datasets here
-├── tools/                    # Preprocessing scripts
+├── run.py                     # Everything in one command: data, weights, test, training
+├── train.py                   # Stage 1: PULSE network
+├── stabilize.py               # Stage 2: temporal stabiliser
+├── eval.py                    # Test one checkpoint
+├── configs/                   # Settings of PULSE 1F and PULSE KF
+├── checkpoints/               # Pre-trained weights
+├── weights.json               # Names and checksums of the weights
+├── data/                      # Place the dataset here
+├── tools/
+│   └── preprocess_mmradpose.py   # Raw recordings -> prepared data
 ├── pulse/
-│   ├── model.py              # PULSE model and stabiliser
-│   ├── features.py           # Radar processing: range-Doppler cube -> network input
-│   ├── data.py               # Prepared data, split by person, batches
-│   ├── inference.py          # Checkpoints and predictions
-│   ├── metrics.py            # MPJPE, PA-MPJPE, MPJVE, AKV
-│   └── prompting.py, tokenizer.py, multiframe.py   # Plug-in front end
-├── examples/
-│   ├── plugin_mmdiff.py
-│   └── plugin_millimamba.py
-├── legacy/                   # Training code for HuPR, XRF55 and other paired data
-├── tests/                    # Unit tests, no dataset needed
+│   ├── model.py               # PULSE model and stabiliser
+│   ├── features.py            # Radar processing: range-Doppler cube -> network input
+│   ├── data.py                # Prepared data, split by person, batches
+│   ├── inference.py           # Checkpoints and predictions
+│   └── metrics.py             # MPJPE, PA-MPJPE, MPJVE, AKV
+├── tests/                     # Unit tests, no dataset needed
 ├── requirements.txt
 └── README.md
 ```
@@ -303,10 +246,8 @@ If you find this work useful, please cite:
 
 ---
 
----
-
 ## Licence
 
-This project is released under the MIT Licence. See [LICENSE](LICENSE) for details.
+This project is released under the MIT Licence.
 
-The datasets (HuPR, XRF55, mmRadPose) are subject to their own licences; please refer to the respective dataset pages before use.
+The mmRadPose dataset has its own licence (CC BY-SA 4.0); see its [download page](https://zenodo.org/records/14738837).

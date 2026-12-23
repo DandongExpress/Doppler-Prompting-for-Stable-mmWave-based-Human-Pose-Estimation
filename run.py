@@ -1,9 +1,9 @@
 """PULSE on mmRadPose in one command.
 
-    python run.py --data data/mmRadPose_rawdata            # released weights: download, prepare the data, test
+    python run.py --data data/mmRadPose_rawdata            # prepare the data, load the released weights, test
     python run.py --data data/mmRadPose_rawdata --train    # the same, then train from scratch and test the new models
 
-1. weights:   the released checkpoints are read from checkpoints/, or downloaded into it from the GitHub release
+1. weights:   the released checkpoints are read from checkpoints/; a missing file is downloaded from the GitHub page
 2. data:      the raw recordings are converted once into data/mmradpose_prepared (about 22 GB)
 3. test:      the models are built, the weights loaded and tested on participants 1, 2 and 12, who are never used in training
 4. training:  with --train, both stages (network, then stabiliser) are trained and tested in the same way. An interrupted
@@ -50,7 +50,10 @@ def released_weights(folder, model, seeds):
         if not os.path.exists(path):
             os.makedirs(folder, exist_ok=True)
             print("downloading", w["name"], flush=True)
-            torch.hub.download_url_to_file(f"{release['url']}/{w['name']}", path, progress=sys.stderr.isatty())
+            try:
+                torch.hub.download_url_to_file(f"{release['url']}/{w['name']}", path, progress=sys.stderr.isatty())
+            except OSError as e:
+                sys.exit(f"could not download {w['name']} ({e}); put the file into {folder}/ by hand")
         if sha256(path) != w["sha256"]:
             sys.exit(f"{path} is damaged; delete it and run the command again")
         paths.append(path)

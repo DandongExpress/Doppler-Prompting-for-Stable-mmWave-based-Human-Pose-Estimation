@@ -1,41 +1,41 @@
 {
-  "url": "https://github.com/DandongExpress/Doppler-Prompting-for-Stable-mmWave-based-Human-Pose-Estimation/releases/download/v2.0",
+  "url": "https://github.com/DandongExpress/Doppler-Prompting-for-Stable-mmWave-based-Human-Pose-Estimation/raw/main/checkpoints",
   "files": [
     {
       "model": "1f",
       "seed": 0,
-      "name": "PULSE-1F-stab-AKV6.5_mmRadPose_26j_test-p1p2p12_ep20_seed0_cdde9927.pt",
-      "sha256": "143228f94ce509df6a787a24a38ec7332a4ed44fe4b4ff261dc6d9c43c4b8145"
+      "name": "PULSE-1F-stab-AKV6.5_mmRadPose_26j_test-p1p2p12_ep20_seed0.pt",
+      "sha256": "59625fd953360be32722ff682763285b8a96db3c64497a384e7f8d230c0f5cad"
     },
     {
       "model": "1f",
       "seed": 1,
-      "name": "PULSE-1F-stab-AKV6.5_mmRadPose_26j_test-p1p2p12_ep20_seed1_8fa92719.pt",
-      "sha256": "15886d04dbf69c21b4af19deb33ad3e83161e3234817b30931fbc67c2d1f9714"
+      "name": "PULSE-1F-stab-AKV6.5_mmRadPose_26j_test-p1p2p12_ep20_seed1.pt",
+      "sha256": "483e72cf6e80e4ba3d95f382675ea98f584574dbc69e9c1396f778f179409fc2"
     },
     {
       "model": "1f",
       "seed": 2,
-      "name": "PULSE-1F-stab-AKV6.5_mmRadPose_26j_test-p1p2p12_ep20_seed2_d9dbe690.pt",
-      "sha256": "5bbaa2d4f2ff85b10e93e86609f6fb0545466cab8bfa9688996052df2dbc1e94"
+      "name": "PULSE-1F-stab-AKV6.5_mmRadPose_26j_test-p1p2p12_ep20_seed2.pt",
+      "sha256": "452f2d0d2fcee91a7fab9e727fec2a73b703613973392bae32cbfb7401c13f50"
     },
     {
       "model": "kf",
       "seed": 0,
-      "name": "PULSE-KF9-stab-AKV5.4_mmRadPose_26j_test-p1p2p12_ep20_seed0_479a12ef.pt",
-      "sha256": "6ce6ef62d00f269a7ff40c5237e3ed2271f52cea4d25faf3c8d38815bad0249b"
+      "name": "PULSE-KF9-stab-AKV5.4_mmRadPose_26j_test-p1p2p12_ep20_seed0.pt",
+      "sha256": "b8d19911ba7642065e987ea0e38c0244f8064d3fbf1a20e2b3406d9901c22cf1"
     },
     {
       "model": "kf",
       "seed": 1,
-      "name": "PULSE-KF9-stab-AKV5.4_mmRadPose_26j_test-p1p2p12_ep20_seed1_63765c28.pt",
-      "sha256": "5195ae1c7097f2cbe15eac0d1ed79d5499f6a1f9660aeccebecfa076e63ae742"
+      "name": "PULSE-KF9-stab-AKV5.4_mmRadPose_26j_test-p1p2p12_ep20_seed1.pt",
+      "sha256": "82dae79e36dc2ea661ada1f86873490c9d1becc494e4e66672fd234f22159eb0"
     },
     {
       "model": "kf",
       "seed": 2,
-      "name": "PULSE-KF9-stab-AKV5.4_mmRadPose_26j_test-p1p2p12_ep20_seed2_c4f94671.pt",
-      "sha256": "24495f70ed8f1d51b5b899fc49f8d95ba3b0269c62737821fd567ef66edd9209"
+      "name": "PULSE-KF9-stab-AKV5.4_mmRadPose_26j_test-p1p2p12_ep20_seed2.pt",
+      "sha256": "f4f91aca3f08a9ef79bae83a071d4cea98aac0542adb8ad8b82ac337eb32d327"
     }
   ]
 }

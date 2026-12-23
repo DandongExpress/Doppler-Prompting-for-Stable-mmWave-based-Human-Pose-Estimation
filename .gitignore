@@ -1,6 +1,5 @@
 __pycache__/
 *.pyc
-/checkpoints/
 /runs/
 /data/*
 !/data/keep_datasets_in_here.txt
