@@ -7,6 +7,11 @@
 *Department of Computer Science, University of Warwick* &nbsp;·&nbsp; *Beijing University of Posts and Telecommunications*
 
 
+**Update: We have provided the complete code and weight files for Pulse, tested on the mmRadpose dataset, which includes 3D labels derived from motion capture, making it particularly well-suited for analyzing patterns in accuracy variations regarding position and velocity.**
+
+**You can run the tests with a single click.**
+
+
 ---
 
 ## Overview
