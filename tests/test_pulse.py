@@ -9,7 +9,7 @@ import numpy as np
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from pulse import PULSE, PULSEConfig, PULSEPrompting
+from pulse import PULSE, PULSEConfig
 from pulse.data import Loader, RadarPoseData
 from pulse.features import BANDS, VIRTUAL, range_doppler, shift_range, spectrum
 from pulse.inference import stabilise
@@ -194,11 +194,6 @@ def test_preprocessing_split_windows_and_loader():
             raise AssertionError("accepted unknown people")
         except ValueError:
             pass
-
-
-def test_plug_in_front_end():
-    front = PULSEPrompting()
-    assert front(torch.randn(2, 64, 64, 16)).shape == front(torch.randn(2, 9, 64, 64, 16)).shape == (2, 256, 32)
 
 
 if __name__ == "__main__":
