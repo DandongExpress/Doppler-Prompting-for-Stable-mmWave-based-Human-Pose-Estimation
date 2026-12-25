@@ -255,6 +255,7 @@ Settings of `configs/pulse_1f_mmradpose.yaml` and `configs/pulse_kf_mmradpose.ya
 
 - [RadarHPE-Toolbox](https://github.com/DandongExpress/RadarHPE-Toolbox): tutorial, shared data loaders, metrics and models for mmWave human pose estimation
 - [VideoRadarSim](https://github.com/DandongExpress/VideoRadarSim): turns videos of people into simulated mmWave radar data with 3D poses, with one command
+- [RadarSceneStudio](https://github.com/DandongExpress/RadarSceneStudio): turns a sentence or a few lines of text into a room with people who move, as input for VideoRadarSim
 - [Agile mmWave HPE](https://github.com/DandongExpress/Agile-MmWave-Hpe) (ICME 2026): a small model that replaces the learned radar front end with fixed physics
 - [PPPR](https://github.com/DandongExpress/PPPR) (ACM IMWUT): an input for pose networks that describes each joint as one Gaussian, with an [interactive demo](https://dandongexpress.github.io/PPPR/)
 
